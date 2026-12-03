@@ -97,10 +97,59 @@ fn build_init_script(css: &str, js: &str) -> String {
     )
 }
 
+#[tauri::command]
+async fn openrouter_chat(
+    api_key: String,
+    model: String,
+    system_prompt: String,
+    user_text: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let payload = serde_json::json!({
+            "model": model,
+            "messages": [
+                { "role": "system", "content": system_prompt },
+                { "role": "user", "content": user_text }
+            ]
+        });
+
+        let resp = ureq::post("https://openrouter.ai/api/v1/chat/completions")
+            .set("Authorization", &format!("Bearer {}", api_key.trim()))
+            .set("Content-Type", "application/json")
+            .set("HTTP-Referer", "https://web.whatsapp.com")
+            .set("X-Title", "WhatsApp Rebranded")
+            .send_json(payload);
+
+        match resp {
+            Ok(r) => {
+                let val: serde_json::Value =
+                    r.into_json().map_err(|e| format!("Invalid JSON: {e}"))?;
+                val["choices"][0]["message"]["content"]
+                    .as_str()
+                    .map(|s| s.trim().to_string())
+                    .ok_or_else(|| "Empty AI response".to_string())
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let body = r.into_string().unwrap_or_default();
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+                    if let Some(msg) = v["error"]["message"].as_str() {
+                        return Err(msg.to_string());
+                    }
+                }
+                Err(format!("OpenRouter error ({code})"))
+            }
+            Err(e) => Err(format!("Network error: {e}")),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![openrouter_chat])
         .setup(|app| {
             let handle = app.handle();
             let css = load_custom_asset(handle, "custom.css", DEFAULT_CUSTOM_CSS);

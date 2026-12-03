@@ -124,7 +124,7 @@
 
 
   const AI_KEY_STORAGE = "wa_openrouter_api_key";
-  const AI_MODEL = "google/gemini-2.0-flash-001";
+  const AI_MODEL = "openai/gpt-oss-120b";
   let awaitingApiKey = false;
   let aiBusy = false;
 
@@ -181,6 +181,15 @@
   const callOpenRouter = async (systemPrompt, userText) => {
     const key = getApiKey();
     if (!key) throw new Error("No API key configured");
+    const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+    if (typeof invoke === "function") {
+      return await invoke("openrouter_chat", {
+        apiKey: key,
+        model: AI_MODEL,
+        systemPrompt,
+        userText,
+      });
+    }
     const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {

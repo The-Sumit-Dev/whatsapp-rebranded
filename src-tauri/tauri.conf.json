@@ -5,7 +5,7 @@
   "identifier": "com.sumit.whatsapp.rebranded",
   "build": {},
   "app": {
-    "withGlobalTauri": false,
+    "withGlobalTauri": true,
     "security": {
       "csp": null
     }

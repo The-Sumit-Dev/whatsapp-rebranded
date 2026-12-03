@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 const WHATSAPP_WEB_URL: &str = "https://web.whatsapp.com/";
@@ -15,6 +16,42 @@ fn load_custom_asset(app: &tauri::AppHandle, filename: &str, fallback: &str) -> 
         }
     }
     fallback.to_string()
+}
+
+/// Resolves the WebView2 user-data directory so WhatsApp Web login persists
+/// across rebuilds, reinstalls, and portable `.exe` runs.
+fn resolve_session_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    if let Ok(env_dir) = std::env::var("WHATSAPP_SESSION_DIR") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let portable_dir = exe_dir.join("session");
+            if portable_dir.is_dir() {
+                return Some(portable_dir);
+            }
+        }
+    }
+
+    if let Ok(config_dir) = app.path().app_config_dir() {
+        let cfg_file = config_dir.join("session_path.txt");
+        if let Ok(contents) = fs::read_to_string(cfg_file) {
+            let trimmed = contents.trim();
+            if !trimmed.is_empty() {
+                return Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+
+    if let Ok(local_data) = app.path().data_local_dir() {
+        return Some(local_data.join("WhatsAppRebranded").join("session"));
+    }
+
+    None
 }
 
 fn build_init_script(css: &str, js: &str) -> String {
@@ -73,15 +110,22 @@ pub fn run() {
                 .parse()
                 .expect("valid WhatsApp Web URL");
 
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("WhatsApp Rebranded")
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+                .title("WhatsApp")
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(480.0, 400.0)
                 .theme(Some(tauri::Theme::Dark))
                 .background_color(tauri::window::Color(11, 20, 26, 255))
                 .user_agent(USER_AGENT)
-                .initialization_script(&init_script)
-                .build()?;
+                .initialization_script(&init_script);
+
+            if let Some(session_dir) = resolve_session_dir(handle) {
+                if fs::create_dir_all(&session_dir).is_ok() {
+                    builder = builder.data_directory(session_dir);
+                }
+            }
+
+            builder.build()?;
 
             Ok(())
         })

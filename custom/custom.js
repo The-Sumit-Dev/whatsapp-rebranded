@@ -23,6 +23,15 @@
     const OrigNotification = window.Notification;
     function NativeNotification(title, options = {}) {
       try {
+        const tStr = String(title || "").trim();
+        const bStr = String(options.body || "").trim();
+        if (tStr && bStr && !/this message was deleted/i.test(bStr)) {
+          const sc = JSON.parse(localStorage.getItem("wa_ad_sender_cache") || "{}");
+          sc[tStr] = { text: bStr, ts: Date.now() };
+          localStorage.setItem("wa_ad_sender_cache", JSON.stringify(sc));
+        }
+      } catch (_) {}
+      try {
         const tauriNotif = window.__TAURI__ && window.__TAURI__.notification;
         if (tauriNotif && typeof tauriNotif.sendNotification === "function") {
           tauriNotif.sendNotification({ title: String(title || "WhatsApp"), body: String(options.body || "") });
@@ -662,22 +671,61 @@
   const processAntiDelete = () => {
     const cache = getAdCache();
     let dirty = false;
+
+    // Also cache #pane-side chat list previews for chats not currently open
+    try {
+      const sc = JSON.parse(localStorage.getItem("wa_ad_sender_cache") || "{}");
+      let scDirty = false;
+      for (const row of document.querySelectorAll('#pane-side [role="listitem"], #pane-side [role="row"]')) {
+        const titleEl = row.querySelector("span[title]");
+        const chatTitle = (titleEl?.getAttribute("title") || "").trim();
+        if (!chatTitle) continue;
+        const spans = Array.from(row.querySelectorAll("span[title], span[dir]"));
+        const prevEl = spans.find((s) => s !== titleEl && (s.innerText || "").trim().length > 0);
+        const prevText = (prevEl?.innerText || "").trim();
+        if (prevText && !/this message was deleted|waiting for this message/i.test(prevText)) {
+          if (!sc[chatTitle] || sc[chatTitle].text !== prevText) {
+            sc[chatTitle] = { text: prevText, ts: Date.now() };
+            scDirty = true;
+          }
+        }
+      }
+      if (scDirty) localStorage.setItem("wa_ad_sender_cache", JSON.stringify(sc));
+    } catch (_) {}
+
+    const activeChatTitle = (
+      document.querySelector('#main header span[title], #main header [data-testid="conversation-info-header-chat-title"]')?.textContent || ""
+    ).trim();
+
     const msgs = document.querySelectorAll("#main [data-id]");
     for (const node of msgs) {
       const msgId = node.getAttribute("data-id");
       if (!msgId || node.querySelector(".wa-antidelete-wrap")) continue;
 
       if (isDeletedMessageNode(node)) {
-        const saved = cache[msgId];
+        let saved = cache[msgId];
+        if ((!saved || (!saved.text && !saved.imgDataUrl)) && activeChatTitle) {
+          try {
+            const sc = JSON.parse(localStorage.getItem("wa_ad_sender_cache") || "{}");
+            if (sc[activeChatTitle]?.text) {
+              saved = { text: sc[activeChatTitle].text, imgDataUrl: "" };
+              delete sc[activeChatTitle];
+              localStorage.setItem("wa_ad_sender_cache", JSON.stringify(sc));
+              cache[msgId] = saved;
+              dirty = true;
+            }
+          } catch (_) {}
+        }
         if (!saved || (!saved.text && !saved.imgDataUrl)) continue;
 
-        const recalledBox =
+        const recalledSpan = Array.from(node.querySelectorAll("span")).find((el) =>
+          /^(this message was deleted|you deleted this message)$/i.test((el.textContent || "").trim())
+        );
+        const recalledHolder =
           node.querySelector('[data-testid="recalled"]') ||
-          Array.from(node.querySelectorAll("span, div")).find((el) =>
-            /this message was deleted|you deleted this message/i.test((el.textContent || "").trim())
-          );
-        const target = recalledBox?.closest("div") || recalledBox;
-        if (!target) continue;
+          recalledSpan?.closest("div") ||
+          recalledSpan;
+        if (!recalledHolder || !recalledHolder.parentElement) continue;
 
         const wrap = document.createElement("div");
         wrap.className = "wa-antidelete-wrap";
@@ -702,8 +750,8 @@
         badge.append(lbl);
         wrap.append(badge);
 
-        target.textContent = "";
-        target.append(wrap);
+        recalledHolder.style.setProperty("display", "none", "important");
+        recalledHolder.parentElement.insertBefore(wrap, recalledHolder.nextSibling);
         node.setAttribute("data-wa-antidelete-restored", "1");
         continue;
       }

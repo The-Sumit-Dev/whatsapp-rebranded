@@ -47,8 +47,8 @@ fn resolve_session_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
         }
     }
 
-    if let Ok(local_data) = app.path().data_local_dir() {
-        return Some(local_data.join("WhatsAppRebranded").join("session"));
+    if let Ok(data_dir) = app.path().data_dir() {
+        return Some(data_dir.join("WhatsAppRebranded").join("session"));
     }
 
     None

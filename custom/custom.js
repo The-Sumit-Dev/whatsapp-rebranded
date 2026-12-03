@@ -694,16 +694,17 @@
     } catch (_) {}
 
     const activeChatTitle = (
-      document.querySelector('#main header span[title], #main header [data-testid="conversation-info-header-chat-title"]')?.textContent || ""
+      document.querySelector('#main header span[title], #main header [data-testid="conversation-info-header-chat-title"], #main header span[dir="auto"], #main header span')?.innerText || ""
     ).trim();
 
     const msgs = document.querySelectorAll("#main [data-id]");
     for (const node of msgs) {
       const msgId = node.getAttribute("data-id");
       if (!msgId || node.querySelector(".wa-antidelete-wrap")) continue;
+      const shortId = msgId.includes("_") ? msgId.split("_").pop() : msgId;
 
       if (isDeletedMessageNode(node)) {
-        let saved = cache[msgId];
+        let saved = cache[msgId] || (shortId ? cache[shortId] : null);
         if ((!saved || (!saved.text && !saved.imgDataUrl)) && activeChatTitle) {
           try {
             const sc = JSON.parse(localStorage.getItem("wa_ad_sender_cache") || "{}");
@@ -712,19 +713,20 @@
               delete sc[activeChatTitle];
               localStorage.setItem("wa_ad_sender_cache", JSON.stringify(sc));
               cache[msgId] = saved;
+              if (shortId) cache[shortId] = saved;
               dirty = true;
             }
           } catch (_) {}
         }
         if (!saved || (!saved.text && !saved.imgDataUrl)) continue;
 
-        const recalledSpan = Array.from(node.querySelectorAll("span")).find((el) =>
-          /^(this message was deleted|you deleted this message)$/i.test((el.textContent || "").trim())
-        );
+        const recalledEl = Array.from(node.querySelectorAll("span, div"))
+          .filter((el) => /this message was deleted|you deleted this message/i.test((el.innerText || "").trim()))
+          .sort((a, b) => (a.innerText || "").length - (b.innerText || "").length)[0];
         const recalledHolder =
           node.querySelector('[data-testid="recalled"]') ||
-          recalledSpan?.closest("div") ||
-          recalledSpan;
+          recalledEl?.closest("div") ||
+          recalledEl;
         if (!recalledHolder || !recalledHolder.parentElement) continue;
 
         const wrap = document.createElement("div");
@@ -757,12 +759,12 @@
       }
 
       // Cache active message text and image
-      const textEl = node.querySelector('[data-testid="msg-text"], .selectable-text');
+      const textEl = node.querySelector('[data-testid="msg-text"], .selectable-text, .copyable-text');
       const text = (textEl?.innerText || "").trim();
       const imgEl = Array.from(node.querySelectorAll("img")).find(
         (im) => im.src && (im.src.startsWith("blob:") || im.src.startsWith("data:") || im.src.startsWith("https://"))
       );
-      let imgDataUrl = cache[msgId]?.imgDataUrl || "";
+      let imgDataUrl = cache[msgId]?.imgDataUrl || (shortId && cache[shortId]?.imgDataUrl) || "";
       if (!imgDataUrl && imgEl) {
         if (imgEl.complete && imgEl.naturalWidth > 64) {
           imgDataUrl = imgToSmallDataUrl(imgEl) || "";
@@ -773,6 +775,7 @@
       }
       if ((text || imgDataUrl) && (!cache[msgId] || cache[msgId].text !== text || cache[msgId].imgDataUrl !== imgDataUrl)) {
         cache[msgId] = { text, imgDataUrl };
+        if (shortId) cache[shortId] = { text, imgDataUrl };
         dirty = true;
       }
     }

@@ -534,10 +534,12 @@
   };
 
   const processAutoDownload = () => {
-    // 1. Incoming images
-    const imgs = document.querySelectorAll('.message-in img[src^="blob:"], [data-id^="false_"] img[src^="blob:"]');
+    // 1. Incoming images inside #main [data-id] (excluding outgoing .message-out & small icons/avatars)
+    const imgs = document.querySelectorAll('#main [data-id] img');
     for (const img of imgs) {
       if (img.dataset.waAutoImgDone) continue;
+      if (img.closest(".message-out")) continue;
+      if (!img.src || (!img.src.startsWith("blob:") && !img.src.startsWith("data:") && !img.src.startsWith("https://"))) continue;
       const msgEl = img.closest("[data-id]");
       const msgId = msgEl?.getAttribute("data-id") || img.src;
       const dlKey = "img:" + msgId;
@@ -545,28 +547,46 @@
         img.dataset.waAutoImgDone = "1";
         continue;
       }
-      const trySaveImg = () => {
-        if (img.naturalWidth <= 64 || img.naturalHeight <= 64) return;
+      const trySaveImg = async () => {
+        if (img.naturalWidth <= 80 || img.naturalHeight <= 80) return;
         img.dataset.waAutoImgDone = "1";
-        fetch(img.src)
-          .then((r) => r.blob())
-          .then((blob) => {
-            if (blob.size > 0 && blob.size <= MAX_AUTO_BYTES && /^image\//i.test(blob.type)) {
-              const ext = (blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg").split(";")[0];
-              const safeId = msgId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || Date.now();
-              saveMediaNative("image", `WA_${safeId}.${ext}`, blob, dlKey);
-            }
-          })
-          .catch(() => {});
+        try {
+          const resp = await fetch(img.src);
+          const blob = await resp.blob();
+          if (blob.size > 0 && blob.size <= MAX_AUTO_BYTES && /^image\//i.test(blob.type)) {
+            const ext = (blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg").split(";")[0];
+            const safeId = msgId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || Date.now();
+            await saveMediaNative("image", `WA_${safeId}.${ext}`, blob, dlKey);
+            return;
+          }
+        } catch (_) {}
+        // Canvas fallback if direct fetch fails
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          canvas.toBlob(
+            (blob) => {
+              if (blob && blob.size > 0 && blob.size <= MAX_AUTO_BYTES) {
+                const safeId = msgId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || Date.now();
+                saveMediaNative("image", `WA_${safeId}.jpg`, blob, dlKey);
+              }
+            },
+            "image/jpeg",
+            0.92
+          );
+        } catch (_) {}
       };
       if (img.complete) trySaveImg();
       else img.addEventListener("load", trySaveImg, { once: true });
     }
 
     // 2. Incoming documents / files < 5MB
-    const docMsgs = document.querySelectorAll('.message-in[data-id], [data-id^="false_"]');
+    const docMsgs = document.querySelectorAll('#main [data-id]');
     for (const msg of docMsgs) {
-      if (msg.dataset.waAutoDocChecked) continue;
+      if (msg.dataset.waAutoDocChecked || msg.classList.contains("message-out")) continue;
       const dlBtn = msg.querySelector('button[aria-label*="Download"], [role="button"][aria-label*="Download"]');
       if (!dlBtn) continue;
       const txt = msg.innerText || "";

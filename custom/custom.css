@@ -64,3 +64,38 @@ button[data-testid="li-keyboard-shortcuts"] {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
   pointer-events: none;
 }
+
+/* Anti-Delete restored message & indicator */
+.wa-antidelete-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.wa-antidelete-img {
+  max-width: 260px;
+  max-height: 260px;
+  border-radius: 8px;
+  object-fit: cover;
+  display: block;
+}
+
+.wa-antidelete-text {
+  font-size: 14px;
+  line-height: 1.4;
+  color: #e9edef;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wa-antidelete-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #f87171;
+  opacity: 0.92;
+  margin-top: 2px;
+}

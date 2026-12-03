@@ -442,11 +442,267 @@
     }
   };
 
+  // --- Auto-Download (< 5MB) to Pictures/WhatsApp Pictures & Documents/WhatsApp Documents ---
+  const MAX_AUTO_BYTES = 5 * 1024 * 1024;
+  const DL_KEYS_STORAGE = "wa_auto_dl_keys";
+  let dlKeysSet = null;
+  const getDlKeys = () => {
+    if (dlKeysSet) return dlKeysSet;
+    try {
+      dlKeysSet = new Set(JSON.parse(localStorage.getItem(DL_KEYS_STORAGE) || "[]"));
+    } catch {
+      dlKeysSet = new Set();
+    }
+    return dlKeysSet;
+  };
+  const markDlKey = (k) => {
+    const s = getDlKeys();
+    s.add(k);
+    if (s.size > 500) {
+      const arr = Array.from(s).slice(-400);
+      dlKeysSet = new Set(arr);
+    }
+    try {
+      localStorage.setItem(DL_KEYS_STORAGE, JSON.stringify(Array.from(dlKeysSet)));
+    } catch {}
+  };
+
+  const blobToBase64 = (blob) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || "");
+        const idx = res.indexOf(",");
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+
+  const saveMediaNative = async (kind, filename, blob, key) => {
+    if (!blob || blob.size === 0 || blob.size > MAX_AUTO_BYTES) return;
+    if (key && getDlKeys().has(key)) return;
+    const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+    if (typeof invoke !== "function") return;
+    if (key) markDlKey(key);
+    try {
+      const dataBase64 = await blobToBase64(blob);
+      await invoke("save_auto_media", { kind, filename, dataBase64 });
+    } catch (err) {
+      console.error("[WhatsApp Rebranded] Auto-save failed:", err);
+    }
+  };
+
+  // Intercept silent auto-triggered <a download> clicks for files <= 5MB
+  (() => {
+    const origAnchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function (...args) {
+      try {
+        const pending = window.__waAutoDocPending && Date.now() - window.__waAutoDocPending < 12000;
+        if (pending && this.download && this.href && this.href.startsWith("blob:")) {
+          const fname = this.download || "whatsapp_document";
+          const href = this.href;
+          window.__waAutoDocPending = 0;
+          fetch(href)
+            .then((r) => r.blob())
+            .then((blob) => {
+              if (blob.size <= MAX_AUTO_BYTES) {
+                const kind = /^image\//i.test(blob.type) ? "image" : "document";
+                saveMediaNative(kind, fname, blob, "doc:" + fname + ":" + blob.size);
+              } else {
+                origAnchorClick.apply(this, args);
+              }
+            })
+            .catch(() => {});
+          return;
+        }
+      } catch (_) {}
+      return origAnchorClick.apply(this, args);
+    };
+  })();
+
+  const parseSizeToBytes = (str) => {
+    const m = String(str || "").match(/(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)/i);
+    if (!m) return Infinity;
+    const val = parseFloat(m[1]);
+    const unit = m[2].toUpperCase();
+    if (unit === "B") return val;
+    if (unit === "KB") return val * 1024;
+    if (unit === "MB") return val * 1024 * 1024;
+    return Infinity;
+  };
+
+  const processAutoDownload = () => {
+    // 1. Incoming images
+    const imgs = document.querySelectorAll('.message-in img[src^="blob:"], [data-id^="false_"] img[src^="blob:"]');
+    for (const img of imgs) {
+      if (img.dataset.waAutoImgDone) continue;
+      const msgEl = img.closest("[data-id]");
+      const msgId = msgEl?.getAttribute("data-id") || img.src;
+      const dlKey = "img:" + msgId;
+      if (getDlKeys().has(dlKey)) {
+        img.dataset.waAutoImgDone = "1";
+        continue;
+      }
+      const trySaveImg = () => {
+        if (img.naturalWidth <= 64 || img.naturalHeight <= 64) return;
+        img.dataset.waAutoImgDone = "1";
+        fetch(img.src)
+          .then((r) => r.blob())
+          .then((blob) => {
+            if (blob.size > 0 && blob.size <= MAX_AUTO_BYTES && /^image\//i.test(blob.type)) {
+              const ext = (blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg").split(";")[0];
+              const safeId = msgId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || Date.now();
+              saveMediaNative("image", `WA_${safeId}.${ext}`, blob, dlKey);
+            }
+          })
+          .catch(() => {});
+      };
+      if (img.complete) trySaveImg();
+      else img.addEventListener("load", trySaveImg, { once: true });
+    }
+
+    // 2. Incoming documents / files < 5MB
+    const docMsgs = document.querySelectorAll('.message-in[data-id], [data-id^="false_"]');
+    for (const msg of docMsgs) {
+      if (msg.dataset.waAutoDocChecked) continue;
+      const dlBtn = msg.querySelector('button[aria-label*="Download"], [role="button"][aria-label*="Download"]');
+      if (!dlBtn) continue;
+      const txt = msg.innerText || "";
+      const bytes = parseSizeToBytes(txt);
+      if (bytes <= MAX_AUTO_BYTES) {
+        msg.dataset.waAutoDocChecked = "1";
+        const msgId = msg.getAttribute("data-id") || "";
+        const dlKey = "docmsg:" + msgId;
+        if (!getDlKeys().has(dlKey)) {
+          markDlKey(dlKey);
+          window.__waAutoDocPending = Date.now();
+          setTimeout(() => dlBtn.click(), 250);
+        }
+      }
+    }
+  };
+
+  // --- Anti-Delete (Messages & Images) ---
+  const AD_CACHE_KEY = "wa_antidelete_cache";
+  let adCache = null;
+  const getAdCache = () => {
+    if (adCache) return adCache;
+    try {
+      adCache = JSON.parse(localStorage.getItem(AD_CACHE_KEY) || "{}");
+    } catch {
+      adCache = {};
+    }
+    return adCache;
+  };
+  const saveAdCache = () => {
+    try {
+      const keys = Object.keys(adCache || {});
+      if (keys.length > 250) {
+        for (const k of keys.slice(0, keys.length - 200)) delete adCache[k];
+      }
+      localStorage.setItem(AD_CACHE_KEY, JSON.stringify(adCache));
+    } catch {}
+  };
+
+  const imgToSmallDataUrl = (img) => {
+    try {
+      const maxDim = 640;
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (w <= 64 || h <= 64) return null;
+      const scale = Math.min(1, maxDim / Math.max(w, h));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.82);
+    } catch {
+      return null;
+    }
+  };
+
+  const isDeletedMessageNode = (node) => {
+    if (node.querySelector('[data-testid="recalled"], title')) {
+      const titles = Array.from(node.querySelectorAll("title")).map((t) => (t.textContent || "").trim());
+      if (titles.includes("ic-block") && /deleted/i.test(node.innerText || "")) return true;
+    }
+    return /this message was deleted|you deleted this message/i.test(node.innerText || "");
+  };
+
+  const processAntiDelete = () => {
+    const cache = getAdCache();
+    let dirty = false;
+    const msgs = document.querySelectorAll("[data-id]");
+    for (const node of msgs) {
+      const msgId = node.getAttribute("data-id");
+      if (!msgId || node.hasAttribute("data-wa-antidelete-restored")) continue;
+
+      if (isDeletedMessageNode(node)) {
+        const saved = cache[msgId];
+        if (!saved || (!saved.text && !saved.imgDataUrl)) continue;
+
+        const recalledBox =
+          node.querySelector('[data-testid="recalled"]') ||
+          Array.from(node.querySelectorAll("span, div")).find((el) =>
+            /this message was deleted|you deleted this message/i.test((el.textContent || "").trim())
+          );
+        const target = recalledBox?.closest("div") || recalledBox;
+        if (!target) continue;
+
+        const wrap = document.createElement("div");
+        wrap.className = "wa-antidelete-wrap";
+        if (saved.imgDataUrl) {
+          const im = document.createElement("img");
+          im.className = "wa-antidelete-img";
+          im.src = saved.imgDataUrl;
+          wrap.append(im);
+        }
+        if (saved.text) {
+          const tx = document.createElement("div");
+          tx.className = "wa-antidelete-text";
+          tx.textContent = saved.text;
+          wrap.append(tx);
+        }
+        const badge = document.createElement("div");
+        badge.className = "wa-antidelete-badge";
+        const trashSvg = makeGlassSvg("trash", 13);
+        if (trashSvg) badge.append(trashSvg);
+        const lbl = document.createElement("span");
+        lbl.textContent = "Deleted";
+        badge.append(lbl);
+        wrap.append(badge);
+
+        target.textContent = "";
+        target.append(wrap);
+        node.setAttribute("data-wa-antidelete-restored", "1");
+        continue;
+      }
+
+      // Cache active message text and image
+      const textEl = node.querySelector('[data-testid="msg-text"], .selectable-text');
+      const text = (textEl?.innerText || "").trim();
+      const imgEl = node.querySelector('img[src^="blob:"], img[src^="data:"]');
+      let imgDataUrl = cache[msgId]?.imgDataUrl || "";
+      if (!imgDataUrl && imgEl && imgEl.complete && imgEl.naturalWidth > 64) {
+        imgDataUrl = imgToSmallDataUrl(imgEl) || "";
+      }
+      if ((text || imgDataUrl) && (!cache[msgId] || cache[msgId].text !== text || cache[msgId].imgDataUrl !== imgDataUrl)) {
+        cache[msgId] = { text, imgDataUrl };
+        dirty = true;
+      }
+    }
+    if (dirty) saveAdCache();
+  };
+
   const onDomUpdate = () => {
     applyDarkClass();
     hideDownloadPromos();
     injectComposerAiButton();
     replaceAllWithGlassIcons();
+    processAutoDownload();
+    processAntiDelete();
   };
 
   const start = () => {

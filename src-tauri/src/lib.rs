@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use std::fs;
 use std::path::PathBuf;
 use tauri::{
@@ -150,6 +151,95 @@ async fn openrouter_chat(
     .map_err(|e| format!("Task error: {e}"))?
 }
 
+const MAX_AUTO_MEDIA_BYTES: usize = 5 * 1024 * 1024;
+
+fn sanitize_filename(name: &str, fallback: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[tauri::command]
+async fn save_auto_media(
+    app: tauri::AppHandle,
+    kind: String,
+    filename: String,
+    data_base64: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = BASE64
+            .decode(data_base64.trim())
+            .map_err(|e| format!("Invalid base64: {e}"))?;
+        if bytes.is_empty() {
+            return Err("Empty file".to_string());
+        }
+        if bytes.len() > MAX_AUTO_MEDIA_BYTES {
+            return Err("File exceeds 5MB auto-download limit".to_string());
+        }
+
+        let is_image = kind.eq_ignore_ascii_case("image");
+        let base_dir = if is_image {
+            app.path()
+                .picture_dir()
+                .or_else(|_| app.path().data_dir())
+                .map_err(|e| format!("Cannot resolve Pictures dir: {e}"))?
+                .join("WhatsApp Pictures")
+        } else {
+            app.path()
+                .document_dir()
+                .or_else(|_| app.path().data_dir())
+                .map_err(|e| format!("Cannot resolve Documents dir: {e}"))?
+                .join("WhatsApp Documents")
+        };
+
+        fs::create_dir_all(&base_dir).map_err(|e| format!("Failed to create folder: {e}"))?;
+
+        let fallback = if is_image { "whatsapp_image.jpg" } else { "whatsapp_file.bin" };
+        let safe_name = sanitize_filename(&filename, fallback);
+        let mut target = base_dir.join(&safe_name);
+
+        if target.exists() {
+            if let Ok(meta) = fs::metadata(&target) {
+                if meta.len() as usize == bytes.len() {
+                    return Ok(target.to_string_lossy().to_string());
+                }
+            }
+            let stem = target
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let ext = target
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| format!(".{e}"))
+                .unwrap_or_default();
+            for idx in 1..1000 {
+                let candidate = base_dir.join(format!("{stem}_{idx}{ext}"));
+                if !candidate.exists() {
+                    target = candidate;
+                    break;
+                }
+            }
+        }
+
+        fs::write(&target, &bytes).map_err(|e| format!("Failed to write file: {e}"))?;
+        Ok(target.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
+}
+
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
@@ -169,7 +259,7 @@ pub fn run() {
             Some(vec!["--minimized"]),
         ))
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![openrouter_chat])
+        .invoke_handler(tauri::generate_handler![openrouter_chat, save_auto_media])
         .setup(|app| {
             let handle = app.handle();
             let _ = handle.autolaunch().enable();

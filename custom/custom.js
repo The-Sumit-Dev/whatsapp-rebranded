@@ -269,7 +269,8 @@
       setComposerText(out);
       showAiToast(mode === "fix" ? "Fixed ✓" : mode === "translate" ? "Translated ✓" : "Styled ✓");
     } catch (err) {
-      showAiToast(err.message || "AI request failed", 3200);
+      const msg = (err && err.message) ? err.message : String(err || "AI request failed");
+      showAiToast(msg, 3600);
     } finally {
       aiBusy = false;
       btn?.classList.remove("is-loading");

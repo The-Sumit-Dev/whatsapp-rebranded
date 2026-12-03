@@ -3,6 +3,9 @@
   "identifier": "default",
   "description": "Default capability for WhatsApp Rebranded",
   "windows": ["main"],
+  "remote": {
+    "urls": ["https://web.whatsapp.com/*"]
+  },
   "permissions": [
     "core:default",
     "notification:default",

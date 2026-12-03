@@ -617,13 +617,20 @@
     return adCache;
   };
   const saveAdCache = () => {
+    const tryWrite = () => localStorage.setItem(AD_CACHE_KEY, JSON.stringify(adCache));
     try {
       const keys = Object.keys(adCache || {});
       if (keys.length > 250) {
         for (const k of keys.slice(0, keys.length - 200)) delete adCache[k];
       }
-      localStorage.setItem(AD_CACHE_KEY, JSON.stringify(adCache));
-    } catch {}
+      tryWrite();
+    } catch {
+      try {
+        const keys = Object.keys(adCache || {});
+        for (const k of keys.slice(0, Math.ceil(keys.length / 2))) delete adCache[k];
+        tryWrite();
+      } catch {}
+    }
   };
 
   const imgToSmallDataUrl = (img) => {
@@ -655,10 +662,10 @@
   const processAntiDelete = () => {
     const cache = getAdCache();
     let dirty = false;
-    const msgs = document.querySelectorAll("[data-id]");
+    const msgs = document.querySelectorAll("#main [data-id]");
     for (const node of msgs) {
       const msgId = node.getAttribute("data-id");
-      if (!msgId || node.hasAttribute("data-wa-antidelete-restored")) continue;
+      if (!msgId || node.querySelector(".wa-antidelete-wrap")) continue;
 
       if (isDeletedMessageNode(node)) {
         const saved = cache[msgId];
@@ -704,10 +711,17 @@
       // Cache active message text and image
       const textEl = node.querySelector('[data-testid="msg-text"], .selectable-text');
       const text = (textEl?.innerText || "").trim();
-      const imgEl = node.querySelector('img[src^="blob:"], img[src^="data:"]');
+      const imgEl = Array.from(node.querySelectorAll("img")).find(
+        (im) => im.src && (im.src.startsWith("blob:") || im.src.startsWith("data:") || im.src.startsWith("https://"))
+      );
       let imgDataUrl = cache[msgId]?.imgDataUrl || "";
-      if (!imgDataUrl && imgEl && imgEl.complete && imgEl.naturalWidth > 64) {
-        imgDataUrl = imgToSmallDataUrl(imgEl) || "";
+      if (!imgDataUrl && imgEl) {
+        if (imgEl.complete && imgEl.naturalWidth > 64) {
+          imgDataUrl = imgToSmallDataUrl(imgEl) || "";
+        } else if (!imgEl.dataset.waAdLoadHooked) {
+          imgEl.dataset.waAdLoadHooked = "1";
+          imgEl.addEventListener("load", () => processAntiDelete(), { once: true });
+        }
       }
       if ((text || imgDataUrl) && (!cache[msgId] || cache[msgId].text !== text || cache[msgId].imgDataUrl !== imgDataUrl)) {
         cache[msgId] = { text, imgDataUrl };

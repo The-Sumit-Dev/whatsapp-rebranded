@@ -9,6 +9,8 @@
   "permissions": [
     "core:default",
     "notification:default",
-    "autostart:default"
+    "autostart:default",
+    "allow-openrouter-chat",
+    "allow-save-auto-media"
   ]
 }

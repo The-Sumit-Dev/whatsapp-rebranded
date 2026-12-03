@@ -1,40 +1,125 @@
-/* Custom CSS for WhatsApp Web — Dark Mode */
+/* Custom CSS for WhatsApp Web — Dark Mode + Block Download promos + AI/Customize modals */
 
-:root {
-  color-scheme: dark;
-  --wa-custom-accent: #00a884;
-  --wa-dark-bg: #0b141a;
-  --wa-dark-panel: #111b21;
-  --wa-dark-elevated: #202c33;
-  --wa-dark-border: rgba(134, 150, 160, 0.15);
-}
-
+:root,
 html,
 body {
-  background-color: var(--wa-dark-bg) !important;
   color-scheme: dark !important;
 }
 
-/* Smooth dark scrollbars */
-::-webkit-scrollbar {
-  width: 6px !important;
-  height: 6px !important;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent !important;
-}
-
-::-webkit-scrollbar-thumb {
-  background-color: rgba(134, 150, 160, 0.35) !important;
-  border-radius: 3px !important;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(134, 150, 160, 0.55) !important;
-}
-
-/* Hide "Download WhatsApp for Windows" card on the right-side intro panel */
-[data-testid="intro_panel_v2_title_card"] {
+[data-testid="intro_panel_v2_title_card"],
+svg[data-wa-orig-hidden="1"] {
   display: none !important;
+}
+
+#wa-ai-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+#wa-ai-modal {
+  width: 100%;
+  max-width: 440px;
+  border-radius: 16px;
+  background: #ffffff;
+  color: #111b21;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+  padding: 20px;
+  font-family: inherit;
+}
+
+body.dark #wa-ai-modal {
+  background: #202c33;
+  color: #e9edef;
+}
+
+.wa-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.wa-ai-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.wa-ai-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.wa-ai-close:hover {
+  background: rgba(128, 128, 128, 0.16);
+}
+
+.wa-ai-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+}
+
+.wa-ai-row:last-child {
+  border-bottom: none;
+}
+
+.wa-ai-row-title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.wa-ai-row-desc {
+  font-size: 12px;
+  opacity: 0.72;
+  margin-top: 2px;
+}
+
+.wa-ai-toggle {
+  width: 42px;
+  height: 24px;
+  border-radius: 9999px;
+  border: none;
+  background: #8696a0;
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.18s ease;
+}
+
+.wa-ai-toggle.is-on {
+  background: #00a884;
+}
+
+.wa-ai-toggle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #ffffff;
+  transition: transform 0.18s ease;
+}
+
+.wa-ai-toggle.is-on::after {
+  transform: translateX(18px);
 }

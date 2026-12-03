@@ -1,6 +1,11 @@
 use std::fs;
 use std::path::PathBuf;
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 const WHATSAPP_WEB_URL: &str = "https://web.whatsapp.com/";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0";
@@ -145,13 +150,31 @@ async fn openrouter_chat(
     .map_err(|e| format!("Task error: {e}"))?
 }
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ))
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![openrouter_chat])
         .setup(|app| {
             let handle = app.handle();
+            let _ = handle.autolaunch().enable();
+
+            let start_minimized = std::env::args().any(|a| a == "--minimized");
             let css = load_custom_asset(handle, "custom.css", DEFAULT_CUSTOM_CSS);
             let js = load_custom_asset(handle, "custom.js", DEFAULT_CUSTOM_JS);
             let init_script = build_init_script(&css, &js);
@@ -164,6 +187,7 @@ pub fn run() {
                 .title("WhatsApp")
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(480.0, 400.0)
+                .visible(!start_minimized)
                 .theme(Some(tauri::Theme::Dark))
                 .background_color(tauri::window::Color(11, 20, 26, 255))
                 .user_agent(USER_AGENT)
@@ -177,7 +201,42 @@ pub fn run() {
 
             builder.build()?;
 
+            let open_item = MenuItem::with_id(app, "open", "Open WhatsApp", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("WhatsApp")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show_main_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder.build(app)?;
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .run(tauri::generate_context!())
         .expect("error while running WhatsApp Rebranded");
